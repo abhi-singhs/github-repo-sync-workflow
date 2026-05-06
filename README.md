@@ -16,7 +16,7 @@ Add `.github/workflows/sync-repository.yml` to the source repository, then confi
 
 ## Behavior
 
-The workflow runs hourly and can also be started manually with `workflow_dispatch`. It fetches all source branches and tags, then pushes them to the target repository with `--prune`, so refs removed from the source are also removed from the target.
+The workflow runs whenever a source branch or tag is pushed, whenever a source branch or tag is deleted, hourly on a schedule, and manually with `workflow_dispatch`. It fetches all source branches and tags, then pushes them to the target repository with `--prune`, so refs removed from the source are also removed from the target.
 
 The default refspec is:
 

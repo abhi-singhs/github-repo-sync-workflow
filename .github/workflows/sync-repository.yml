@@ -1,6 +1,12 @@
 name: Sync repository
 
 on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "**"
+  delete:
   workflow_dispatch:
     inputs:
       target_repository:
