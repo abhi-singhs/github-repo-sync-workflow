@@ -1,0 +1,146 @@
+name: "Cross-enterprise repository sync"
+description: "Mirror Git branches and tags from one GitHub repository to another, including across enterprises."
+author: "abhi-singhs"
+branding:
+  icon: "git-branch"
+  color: "blue"
+
+inputs:
+  target-repository:
+    description: "Target repository in OWNER/REPO format."
+    required: true
+  target-token:
+    description: "Token with write access to the target repository."
+    required: true
+  target-host:
+    description: "Target GitHub host, such as github.com or github.example.com."
+    required: false
+    default: "github.com"
+  source-repository:
+    description: "Source repository in OWNER/REPO format. Defaults to the repository running the workflow."
+    required: false
+    default: ""
+  source-host:
+    description: "Source GitHub host. Defaults to the workflow server URL host."
+    required: false
+    default: ""
+  source-token:
+    description: "Token with read access to the source repository. Defaults to github.token."
+    required: false
+    default: ""
+  refspec:
+    description: "Space-separated Git refspecs to sync."
+    required: false
+    default: "+refs/heads/*:refs/heads/* +refs/tags/*:refs/tags/*"
+  dry-run:
+    description: "Set to true to show what would be pushed without updating the target."
+    required: false
+    default: "false"
+  workdir:
+    description: "Directory used for the temporary bare clone."
+    required: false
+    default: ".repo-sync"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Validate sync inputs
+      shell: bash
+      env:
+        INPUT_TARGET_REPOSITORY: ${{ inputs.target-repository }}
+        INPUT_TARGET_TOKEN: ${{ inputs.target-token }}
+        INPUT_SOURCE_REPOSITORY: ${{ inputs.source-repository }}
+        INPUT_SOURCE_TOKEN: ${{ inputs.source-token }}
+        INPUT_WORKDIR: ${{ inputs.workdir }}
+        GITHUB_TOKEN_FALLBACK: ${{ github.token }}
+      run: |
+        set -euo pipefail
+
+        source_repository="${INPUT_SOURCE_REPOSITORY:-${GITHUB_REPOSITORY}}"
+        source_token="${INPUT_SOURCE_TOKEN:-${GITHUB_TOKEN_FALLBACK}}"
+
+        if [[ -z "${INPUT_WORKDIR}" || "${INPUT_WORKDIR}" = "/" || "${INPUT_WORKDIR}" = "." || "${INPUT_WORKDIR}" = ".." || "${INPUT_WORKDIR}" = /* || "${INPUT_WORKDIR}" == *".."* ]]; then
+          echo "::error::workdir must be a relative directory that does not contain '..'."
+          exit 1
+        fi
+
+        if [[ -z "${INPUT_TARGET_REPOSITORY}" ]]; then
+          echo "::error::target-repository is required."
+          exit 1
+        fi
+
+        if [[ ! "${INPUT_TARGET_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+          echo "::error::target-repository must use OWNER/REPO format."
+          exit 1
+        fi
+
+        if [[ ! "${source_repository}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+          echo "::error::source-repository must use OWNER/REPO format."
+          exit 1
+        fi
+
+        if [[ -z "${INPUT_TARGET_TOKEN}" ]]; then
+          echo "::error::target-token is required."
+          exit 1
+        fi
+
+        if [[ -z "${source_token}" ]]; then
+          echo "::error::source-token is required when github.token is unavailable."
+          exit 1
+        fi
+
+    - name: Fetch source refs
+      shell: bash
+      env:
+        INPUT_SOURCE_HOST: ${{ inputs.source-host }}
+        INPUT_SOURCE_REPOSITORY: ${{ inputs.source-repository }}
+        INPUT_SOURCE_TOKEN: ${{ inputs.source-token }}
+        INPUT_REFSPEC: ${{ inputs.refspec }}
+        INPUT_WORKDIR: ${{ inputs.workdir }}
+        GITHUB_TOKEN_FALLBACK: ${{ github.token }}
+      run: |
+        set -euo pipefail
+
+        source_host="${INPUT_SOURCE_HOST:-${GITHUB_SERVER_URL#https://}}"
+        source_host="${source_host#https://}"
+        source_host="${source_host#http://}"
+        source_host="${source_host%/}"
+        source_repository="${INPUT_SOURCE_REPOSITORY:-${GITHUB_REPOSITORY}}"
+        source_token="${INPUT_SOURCE_TOKEN:-${GITHUB_TOKEN_FALLBACK}}"
+        source_url="https://x-access-token:${source_token}@${source_host}/${source_repository}.git"
+
+        rm -rf "${INPUT_WORKDIR}/source.git"
+        mkdir -p "${INPUT_WORKDIR}"
+        git init --bare "${INPUT_WORKDIR}/source.git"
+        git -C "${INPUT_WORKDIR}/source.git" remote add source "${source_url}"
+
+        read -r -a refspecs <<< "${INPUT_REFSPEC}"
+        git -C "${INPUT_WORKDIR}/source.git" fetch --force --prune source "${refspecs[@]}"
+
+    - name: Push refs to target repository
+      shell: bash
+      env:
+        INPUT_TARGET_HOST: ${{ inputs.target-host }}
+        INPUT_TARGET_REPOSITORY: ${{ inputs.target-repository }}
+        INPUT_TARGET_TOKEN: ${{ inputs.target-token }}
+        INPUT_REFSPEC: ${{ inputs.refspec }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        INPUT_WORKDIR: ${{ inputs.workdir }}
+      run: |
+        set -euo pipefail
+
+        target_host="${INPUT_TARGET_HOST#https://}"
+        target_host="${target_host#http://}"
+        target_host="${target_host%/}"
+        target_url="https://x-access-token:${INPUT_TARGET_TOKEN}@${target_host}/${INPUT_TARGET_REPOSITORY}.git"
+        push_args=(--prune)
+
+        if [[ "${INPUT_DRY_RUN}" == "true" ]]; then
+          push_args+=(--dry-run)
+        elif [[ "${INPUT_DRY_RUN}" != "false" ]]; then
+          echo "::error::dry-run must be true or false."
+          exit 1
+        fi
+
+        read -r -a refspecs <<< "${INPUT_REFSPEC}"
+        git -C "${INPUT_WORKDIR}/source.git" push "${push_args[@]}" "${target_url}" "${refspecs[@]}"

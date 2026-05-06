@@ -45,66 +45,23 @@ jobs:
   sync:
     name: Sync repository
     runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' || vars.SYNC_TARGET_REPOSITORY != '' }}
     env:
       TARGET_HOST: ${{ inputs.target_host || vars.SYNC_TARGET_HOST || 'github.com' }}
       TARGET_REPOSITORY: ${{ inputs.target_repository || vars.SYNC_TARGET_REPOSITORY }}
       REFSPEC: ${{ inputs.refspec || vars.SYNC_REFSPEC || '+refs/heads/*:refs/heads/* +refs/tags/*:refs/tags/*' }}
       DRY_RUN: ${{ inputs.dry_run || vars.SYNC_DRY_RUN || 'false' }}
     steps:
-      - name: Validate configuration
-        shell: bash
-        env:
-          TARGET_TOKEN: ${{ secrets.SYNC_TARGET_TOKEN }}
-        run: |
-          set -euo pipefail
+      - name: Checkout action
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
-          if [[ -z "${TARGET_REPOSITORY}" ]]; then
-            echo "::error::Set the SYNC_TARGET_REPOSITORY repository variable or provide target_repository when manually running the workflow."
-            exit 1
-          fi
-
-          if [[ ! "${TARGET_REPOSITORY}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-            echo "::error::TARGET_REPOSITORY must use OWNER/REPO format."
-            exit 1
-          fi
-
-          if [[ -z "${TARGET_TOKEN}" ]]; then
-            echo "::error::Create a SYNC_TARGET_TOKEN secret with write access to ${TARGET_REPOSITORY}."
-            exit 1
-          fi
-
-      - name: Fetch source refs
-        shell: bash
-        env:
-          SOURCE_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-
-          source_host="${GITHUB_SERVER_URL#https://}"
-          source_url="https://x-access-token:${SOURCE_TOKEN}@${source_host}/${GITHUB_REPOSITORY}.git"
-
-          git init --bare source.git
-          git -C source.git remote add source "${source_url}"
-
-          read -r -a refspecs <<< "${REFSPEC}"
-          git -C source.git fetch --force --prune source "${refspecs[@]}"
-
-      - name: Push refs to target repository
-        shell: bash
-        env:
-          TARGET_TOKEN: ${{ secrets.SYNC_TARGET_TOKEN }}
-        run: |
-          set -euo pipefail
-
-          target_host="${TARGET_HOST#https://}"
-          target_host="${target_host#http://}"
-          target_host="${target_host%/}"
-          target_url="https://x-access-token:${TARGET_TOKEN}@${target_host}/${TARGET_REPOSITORY}.git"
-          push_args=(--prune)
-
-          if [[ "${DRY_RUN}" == "true" ]]; then
-            push_args+=(--dry-run)
-          fi
-
-          read -r -a refspecs <<< "${REFSPEC}"
-          git -C source.git push "${push_args[@]}" "${target_url}" "${refspecs[@]}"
+      - name: Sync refs
+        uses: ./
+        with:
+          target-repository: ${{ env.TARGET_REPOSITORY }}
+          target-host: ${{ env.TARGET_HOST }}
+          target-token: ${{ secrets.SYNC_TARGET_TOKEN }}
+          refspec: ${{ env.REFSPEC }}
+          dry-run: ${{ env.DRY_RUN }}
